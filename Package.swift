@@ -1,21 +1,14 @@
-// swift-tools-version:5.1
-// The swift-tools-version declares the minimum version of Swift required to build this package.
+// swift-tools-version: 6.0
 
 import PackageDescription
 
 let package = Package(
     name: "Versioning",
     products: [
-        .library(
-            name: "Versioning",
-            targets: ["Versioning"]
-        ),
+        .library(name: "Versioning", targets: ["Versioning"])
     ],
-    dependencies: [ ],
     targets: [
-        .target(
-            name: "Versioning",
-            dependencies: []
-        ),
+        .target(name: "Versioning"),
+        .testTarget(name: "VersioningTests", dependencies: ["Versioning"]),
     ]
 )

@@ -9,175 +9,154 @@
 import Foundation
 
 public struct Version {
-    
+    private static let tracker = VersionTracker(defaults: .standard)
+
+    public static let currentBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+    public static let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+
+    /// Call once at app launch, before reading launch flags or history.
+    public static func track() {
+        tracker.track(version: currentVersion, build: currentBuild)
+    }
+
     #if DEBUG
     public static func reset() {
-        UserDefaults.standard.removeObject(forKey: versionTrailKey)
+        tracker.reset()
     }
     #endif
-    
-    fileprivate static var trackCalled = false
-    
-    fileprivate static var versionTrail: [String:[String]] = [:]
-    
-    fileprivate static let buildsKey = "com.colbylwilliams.version.builds"
-    fileprivate static let versionsKey = "com.colbylwilliams.version.versions"
-    fileprivate static let versionTrailKey = "com.colbylwilliams.version.version.trail"
-    
-    fileprivate static var _firstLaunchEver = false
-    fileprivate static var _firstLaunchForVersion = false
-    fileprivate static var _firstLaunchForBuild = false
 
     public static var firstLaunchEver: Bool {
-        get {
-            assert(trackCalled, "You must call Version.track() before accessing this property")
-            return _firstLaunchEver
-        }
-        set { _firstLaunchEver = newValue }
+        get { tracker.snapshot.firstLaunchEver }
+        set { tracker.set(\.firstLaunchEver, to: newValue) }
     }
-    
+
     public static var firstLaunchForVersion: Bool {
-        get {
-            assert(trackCalled, "You must call Version.track() before accessing this property")
-            return _firstLaunchForVersion
-        }
-        set { _firstLaunchForVersion = newValue }
+        get { tracker.snapshot.firstLaunchForVersion }
+        set { tracker.set(\.firstLaunchForVersion, to: newValue) }
     }
-    
+
     public static var firstLaunchForBuild: Bool {
-        get {
-            assert(trackCalled, "You must call Version.track() before accessing this property")
-            return _firstLaunchForBuild
-        }
-        set { _firstLaunchForBuild = newValue }
-    }
-    
-    public static func track() {
-        
-        var needsSync = false
-        
-        // load history
-        if let oldVersionTrail = UserDefaults.standard.dictionary(forKey: versionTrailKey) as? [String:[String]],
-            let _ = oldVersionTrail[buildsKey], let _ = oldVersionTrail[versionsKey] {
-            
-            firstLaunchEver = false
-            
-            versionTrail = oldVersionTrail
-            needsSync = true
-            
-        } else {
-            
-            firstLaunchEver = true
-            
-            versionTrail = [
-                buildsKey: [],
-                versionsKey: []
-            ]
-        }
-
-        trackCalled = true
-        
-        // check if this build was previously launched
-        firstLaunchForBuild = !versionTrail[buildsKey]!.contains(currentBuild)
-        
-        if firstLaunchForBuild {
-            versionTrail[buildsKey]!.append(currentBuild)
-            needsSync = true
-        }
-        
-        // check if this version was previously launched
-        firstLaunchForVersion = !versionTrail[versionsKey]!.contains(currentVersion)
-        
-        if firstLaunchForVersion {
-            versionTrail[versionsKey]!.append(currentVersion)
-            needsSync = true
-        }
-        
-        // store the new version stuff
-        if needsSync {
-            UserDefaults.standard.set(versionTrail, forKey: versionTrailKey)
-        }
-    }
-    
-    public static var currentBuild: String {
-        return Bundle.main.infoDictionary?[kCFBundleVersionKey as String] as? String ?? "unknown"
-    }
-    
-    public static var currentVersion: String {
-        return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-    }
-    
-    public static var previousBuild: String? {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        let count = versionTrail[buildsKey]?.count ?? 0
-        return count >= 2 ? versionTrail[buildsKey]?[count - 2] : nil
-    }
-    
-    public static var previousVersion: String? {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        let count = versionTrail[versionsKey]?.count ?? 0
-        return count >= 2 ? versionTrail[versionsKey]?[count - 2] : nil
+        get { tracker.snapshot.firstLaunchForBuild }
+        set { tracker.set(\.firstLaunchForBuild, to: newValue) }
     }
 
-    public static var firstInstalledBuild: String? {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        return versionTrail[buildsKey]?.first
-    }
-    
-    public static var firstInstalledVersion: String? {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        return versionTrail[versionsKey]?.first
-    }
+    public static var previousBuild: String? { tracker.snapshot.previousBuild }
+    public static var previousVersion: String? { tracker.snapshot.previousVersion }
+    public static var firstInstalledBuild: String? { buildHistory.first }
+    public static var firstInstalledVersion: String? { versionHistory.first }
+    public static var buildHistory: [String] { tracker.snapshot.builds }
+    public static var versionHistory: [String] { tracker.snapshot.versions }
 
-    public static var buildHistory: [String] {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        return versionTrail[buildsKey] ?? []
-    }
-    
-    public static var versionHistory: [String] {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
-        return versionTrail[versionsKey] ?? []
-    }
-    
     public static func firstLaunch(forBuild build: String) -> Bool {
-        assert(trackCalled, "You must call Version.track() before calling this function")
-        return currentBuild == build && firstLaunchForBuild
+        firstLaunchForBuild && currentBuild == build
     }
-    
+
     public static func firstLaunch(forVersion version: String) -> Bool {
-        assert(trackCalled, "You must call Version.track() before calling this function")
-        return currentVersion == version && firstLaunchForVersion
+        firstLaunchForVersion && currentVersion == version
     }
-    
-    public static func onFirstLaunch(forBuild build: String, _ callback: (() -> Void)) {
-        assert(trackCalled, "You must call Version.track() before calling this function")
+
+    public static func onFirstLaunch(forBuild build: String, _ callback: () -> Void) {
         if firstLaunch(forBuild: build) {
             callback()
         }
     }
-    
-    public static func onFirstLaunch(forVersion version: String, _ callback: (() -> Void)) {
-        assert(trackCalled, "You must call Version.track() before calling this function")
+
+    public static func onFirstLaunch(forVersion version: String, _ callback: () -> Void) {
         if firstLaunch(forVersion: version) {
             callback()
         }
     }
-    
+
     public static var info: String {
-        assert(trackCalled, "You must call Version.track() before accessing this property")
+        let launch = tracker.snapshot
         return """
-            Version:
-                firstLaunchEver:        \(firstLaunchEver)
-                firstLaunchForVersion:  \(firstLaunchForVersion)
-                firstLaunchForBuild:    \(firstLaunchForBuild)
-                currentBuild:           \(currentBuild)
-                currentVersion:         \(currentVersion)
-                previousBuild:          \(previousBuild ?? "none")
-                previousVersion:        \(previousVersion ?? "none")
-                firstInstalledBuild:    \(firstInstalledBuild ?? "unknown")
-                firstInstalledVersion:  \(firstInstalledVersion ?? "unknown")
-                buildHistory:           [ \(buildHistory.joined(separator: ", ")) ]
-                versionHistory:         [ \(versionHistory.joined(separator: ", ")) ]
-        """
+                Version:
+                    firstLaunchEver:        \(launch.firstLaunchEver)
+                    firstLaunchForVersion:  \(launch.firstLaunchForVersion)
+                    firstLaunchForBuild:    \(launch.firstLaunchForBuild)
+                    currentBuild:           \(currentBuild)
+                    currentVersion:         \(currentVersion)
+                    previousBuild:          \(launch.previousBuild ?? "none")
+                    previousVersion:        \(launch.previousVersion ?? "none")
+                    firstInstalledBuild:    \(launch.builds.first ?? "unknown")
+                    firstInstalledVersion:  \(launch.versions.first ?? "unknown")
+                    buildHistory:           [ \(launch.builds.joined(separator: ", ")) ]
+                    versionHistory:         [ \(launch.versions.joined(separator: ", ")) ]
+            """
     }
+}
+
+// The lock protects both the snapshot and the entire defaults read-modify-write.
+// Defaults observers can synchronously read the snapshot during a write.
+final class VersionTracker: @unchecked Sendable {
+    struct Launch: Sendable {
+        var firstLaunchEver = false
+        var firstLaunchForVersion = false
+        var firstLaunchForBuild = false
+        var versions: [String] = []
+        var builds: [String] = []
+
+        var previousVersion: String? { versions.dropLast().last }
+        var previousBuild: String? { builds.dropLast().last }
+    }
+
+    private let trailKey: String
+    private let versionsKey: String
+    private let buildsKey: String
+    private let defaults: UserDefaults
+    private let lock = NSRecursiveLock()
+    private var launch = Launch()
+
+    init(defaults: UserDefaults, bundleIdentifier: String? = Bundle.main.bundleIdentifier) {
+        self.defaults = defaults
+        let prefix = bundleIdentifier ?? ProcessInfo.processInfo.processName
+        trailKey = "\(prefix).version.trail"
+        versionsKey = "\(prefix).versions"
+        buildsKey = "\(prefix).builds"
+    }
+
+    var snapshot: Launch {
+        lock.withLock {
+            assert(!launch.versions.isEmpty, "You must call Version.track() before accessing this property")
+            return launch
+        }
+    }
+
+    func set(_ flag: WritableKeyPath<Launch, Bool>, to value: Bool) {
+        lock.withLock { launch[keyPath: flag] = value }
+    }
+
+    func track(version: String, build: String) {
+        lock.withLock {
+            var next = Launch()
+            if let trail = defaults.dictionary(forKey: trailKey) as? [String: [String]],
+                let versions = trail[versionsKey], let builds = trail[buildsKey]
+            {
+                next.versions = versions
+                next.builds = builds
+            } else {
+                next.firstLaunchEver = true
+            }
+
+            next.firstLaunchForVersion = !next.versions.contains(version)
+            if next.firstLaunchForVersion {
+                next.versions.append(version)
+            }
+            next.firstLaunchForBuild = !next.builds.contains(build)
+            if next.firstLaunchForBuild {
+                next.builds.append(build)
+            }
+
+            launch = next
+            if next.firstLaunchForVersion || next.firstLaunchForBuild {
+                defaults.set([versionsKey: next.versions, buildsKey: next.builds], forKey: trailKey)
+            }
+        }
+    }
+
+    #if DEBUG
+    func reset() {
+        lock.withLock { defaults.removeObject(forKey: trailKey) }
+    }
+    #endif
 }

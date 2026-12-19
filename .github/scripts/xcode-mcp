@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+
+if ! command -v xcrun >/dev/null || ! xcrun --find mcpbridge >/dev/null; then
+    echo "xcode-mcp: select an Xcode installation with mcpbridge." >&2
+    exit 1
+fi
+
+if ! xcrun mcp-server status --format json 2>/dev/null | jq -e '.permission.enabled == true' >/dev/null; then
+    if [ "${1:-}" = --open ]; then
+        echo "xcode-mcp: opening a workspace requires jq and headless Xcode (sudo xcrun mcp-server enable)." >&2
+        exit 1
+    fi
+    echo "xcode-mcp: headless Xcode unavailable; using GUI Xcode. Open $root/Package.swift in Xcode." >&2
+    exec xcrun mcpbridge
+fi
+
+# Xcode opens the internal workspace but lists the package by its root directory.
+# Serialize opening and waiting for that listing to avoid duplicate workspaces.
+lockf -t 120 "${TMPDIR:-/tmp}/versioning-xcode-mcp.$(id -u).lock" /bin/sh -eu -c '
+    is_open() {
+        xcrun mcp-server status --format json |
+            jq -e --arg root "$1" "any(.openWorkspaces[]?; .path == \$root)" >/dev/null
+    }
+    is_open "$1" && exit 0
+    xcrun mcp-server open "$1/.swiftpm/xcode/package.xcworkspace"
+    attempt=0
+    until is_open "$1"; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 120 ]; then
+            echo "xcode-mcp: timed out opening $1. Check xcrun mcp-server status for pending approvals."
+            exit 1
+        fi
+        sleep 0.5
+    done
+' _ "$root" </dev/null >&2
+
+[ "${1:-}" = --open ] && exit 0
+
+# Do not let an unrelated GUI Xcode stall requests to the headless service.
+service="$(xcode-select -p)/Library/Xcode/Agents/Xcode Service.app/Contents/MacOS/Xcode Service"
+pid=$(ps -xo pid=,comm= | awk -v service="$service" '
+    { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "") }
+    $0 == service { print pid; exit }
+')
+if [ -z "$pid" ]; then
+    echo "xcode-mcp: could not find Xcode Service for the selected Xcode." >&2
+    exit 1
+fi
+export MCP_XCODE_PID="$pid"
+exec xcrun mcpbridge

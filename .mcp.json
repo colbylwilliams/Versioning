@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "xcode": {
+      "type": "stdio",
+      "command": "/bin/sh",
+      "args": ["-c", "exec \"$(git rev-parse --show-toplevel)/.github/scripts/xcode-mcp\""],
+      "tools": ["*"],
+      "timeout": 3600000
+    }
+  }
+}

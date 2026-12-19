@@ -1,0 +1,12 @@
+instructions: |
+  For Xcode MCP, use the Versioning scheme and this checkout's absolute package
+  directory as workspaceIdentifier. The launcher opens it; use XcodeListWorkspaces
+  to confirm the path. Only use XcodeOpenWorkspace if Xcode requests approval.
+scripts:
+  - name: Open in headless Xcode
+    command: |
+      if xcrun mcp-server status --format json 2>/dev/null | jq -e '.permission.enabled == true' >/dev/null 2>&1; then
+        "$COPILOT_WORKSPACE_PATH/.github/scripts/xcode-mcp" --open
+      fi
+    triggers:
+      - session.create
