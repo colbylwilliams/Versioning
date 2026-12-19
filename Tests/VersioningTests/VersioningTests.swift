@@ -8,9 +8,15 @@ struct VersioningTests {
         let defaults = UserDefaults.standard
         let identifier = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName
         let trailKey = "\(identifier).version.trail"
+        let matchesKey = "\(identifier).version.matches"
         let original = defaults.object(forKey: trailKey)
-        defer { defaults.set(original, forKey: trailKey) }
+        let originalMatches = defaults.object(forKey: matchesKey)
+        defer {
+            defaults.set(original, forKey: trailKey)
+            defaults.set(originalMatches, forKey: matchesKey)
+        }
         defaults.removeObject(forKey: trailKey)
+        defaults.removeObject(forKey: matchesKey)
 
         Version.track()
         #expect(Version.firstLaunchEver)
@@ -21,16 +27,25 @@ struct VersioningTests {
         #expect(trail?["\(identifier).builds"] == [Version.currentBuild])
 
         var calls: [String] = []
-        Version.onFirstLaunch(forVersion: Version.currentVersion) {
-            calls.append("version")
-            #expect(Version.firstInstalledVersion == Version.currentVersion)
+        for _ in 0..<2 {
+            #expect(Version.firstLaunch(forVersion: Version.currentVersion))
+            #expect(Version.firstLaunch(forBuild: Version.currentBuild))
+            Version.onFirstLaunch(forVersion: Version.currentVersion) {
+                calls.append("version")
+                #expect(Version.firstInstalledVersion == Version.currentVersion)
+            }
+            Version.onFirstLaunch(forBuild: Version.currentBuild) { calls.append("build") }
         }
-        Version.onFirstLaunch(forBuild: Version.currentBuild) { calls.append("build") }
         Version.onFirstLaunch(forBuild: Version.currentBuild + "-other") { calls.append("other") }
+        Version.onFirstLaunch(greaterThanVersion: "0", inclusive: true, includingFreshInstall: false) {
+            calls.append("upgrade")
+        }
 
         Version.track()
         Version.onFirstLaunch(forVersion: Version.currentVersion) { calls.append("repeat") }
-        #expect(calls == ["version", "build"])
+        Version.onFirstLaunch(greaterThanBuild: "0") { calls.append("repeat build") }
+        #expect(calls == ["version", "build", "version", "build"])
+        #expect(defaults.object(forKey: matchesKey) == nil)
         #expect(!Version.firstLaunchEver)
         #expect(!Version.firstLaunchForBuild)
         #expect(Version.versionHistory == [Version.currentVersion])
@@ -41,6 +56,81 @@ struct VersioningTests {
         Version.track()
         #expect(Version.firstLaunchEver)
         #endif
+    }
+
+    @Test func thresholdsDistinguishEqualityAndFreshInstalls() throws {
+        try withDefaults { defaults in
+            let tracker = VersionTracker(defaults: defaults)
+            tracker.track(version: "2.0.0", build: "10")
+            #expect(tracker.firstLaunch(of: .version, greaterThan: "2.0", inclusive: true))
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "2.0"))
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "1.9", includingFreshInstall: false))
+            #expect(tracker.firstLaunch(of: .build, greaterThan: "9"))
+            #expect(!tracker.firstLaunch(of: .build, greaterThan: "9", includingFreshInstall: false))
+            #expect(!tracker.firstLaunch(of: .build, greaterThan: "11", inclusive: true))
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "1..9"))
+
+            tracker.track(version: "2.0.1", build: "11")
+            #expect(tracker.firstLaunch(of: .version, greaterThan: "2.0", includingFreshInstall: false))
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "2.0", inclusive: true))
+            #expect(!tracker.firstLaunch(of: .build, greaterThan: "9", includingFreshInstall: false))
+        }
+    }
+
+    @Test func skippedThresholdsMatchOnlyOnTheFirstQualifyingLaunch() throws {
+        try withDefaults { defaults in
+            let tracker = VersionTracker(defaults: defaults)
+            tracker.track(version: "1.9", build: "9")
+            tracker.track(version: "1.11", build: "11")
+            #expect(tracker.firstLaunch(of: .version, greaterThan: "1.10", inclusive: true))
+            #expect(tracker.firstLaunch(of: .build, greaterThan: "10", includingFreshInstall: false))
+
+            tracker.track(version: "1.11", build: "12")
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "1.10", inclusive: true))
+            #expect(tracker.firstLaunch(of: .build, greaterThan: "12", inclusive: true))
+
+            tracker.track(version: "1.8", build: "8")
+            tracker.track(version: "1.12", build: "13")
+            #expect(!tracker.firstLaunch(of: .version, greaterThan: "1.10", inclusive: true))
+            #expect(!tracker.firstLaunch(of: .build, greaterThan: "10"))
+        }
+    }
+
+    @Test func thresholdMatchesKeepTheActualVersionAndBuildAcrossLaunches() throws {
+        try withDefaults { defaults in
+            let key = "org.example.app.version.matches"
+            let tracker = VersionTracker(defaults: defaults, bundleIdentifier: "org.example.app")
+            tracker.track(version: "1.0", build: "9")
+            tracker.track(version: "2.0", build: "10")
+            tracker.track(version: "1.0", build: "11")
+            #expect(!tracker.firstLaunch(of: .build, greaterThan: "11"))
+            #expect(defaults.object(forKey: key) == nil)
+            for threshold in ["10", "10", "10.0"] {
+                #expect(tracker.firstLaunch(of: .build, greaterThan: threshold))
+            }
+
+            let relaunched = VersionTracker(defaults: defaults, bundleIdentifier: "org.example.app")
+            relaunched.track(version: "3.0", build: "9")
+            #expect(relaunched.firstLaunch(of: .version, greaterThan: "2.5", includingFreshInstall: false))
+            #expect(relaunched.firstLaunch(of: .version, greaterThan: "3.0", inclusive: true))
+            #expect(relaunched.firstLaunch(of: .version, greaterThan: "2.5", includingFreshInstall: false))
+
+            relaunched.track(version: "4.0", build: "12")
+            #expect(!relaunched.firstLaunch(of: .build, greaterThan: "10"))
+            #expect(!relaunched.firstLaunch(of: .version, greaterThan: "3", inclusive: true))
+
+            let records = defaults.dictionary(forKey: key) as? [String: [String: String]]
+            #expect(
+                records == [
+                    "build:gt:10:all": ["version": "1.0", "build": "11"],
+                    "version:gt:2.5:upgrades": ["version": "3.0", "build": "9"],
+                    "version:gte:3:all": ["version": "3.0", "build": "9"],
+                ])
+            #if DEBUG
+            relaunched.reset()
+            #expect(defaults.object(forKey: key) == nil)
+            #endif
+        }
     }
 
     @Test func leavesLegacyHistoryUntouched() throws {
